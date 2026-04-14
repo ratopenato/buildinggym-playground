@@ -9,7 +9,8 @@ from gymnasium import spaces
 from rl.util.base_class import BaseAlgorithm
 # from rl.util.buffers import DictRolloutBuffer, RolloutBuffer, ReplayBuffer
 from rl.util.replaybuffer import ReplayBuffer
-from stable_baselines3.common.callbacks import BaseCallback
+from rl.util.run_artifacts import save_checkpoint_artifacts
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList
 from stable_baselines3.common.policies import ActorCriticPolicy
 from rl.util.callback import mycallback
 
@@ -231,13 +232,23 @@ class OnPolicyAlgorithm(BaseAlgorithm):
             # # _values = self.values_wt
             # _log_probs = self.logprobs_wt 
             performance = np.mean(env.sensor_dic['rewards'][np.where(env.sensor_dic['Working time'])[0]])
-            if performance > 0.4 and performance>self.env.best_performance:
+            if performance > self.env.best_performance:
                 self.env.best_performance = performance
-                path_i = os.path.join('Archive results', self.run_name)
-                if not os.path.exists(path_i):
-                    os.mkdir(path_i) 
-                env.sensor_dic.to_csv(os.path.join(path_i, str(round(performance, 2))+'-results.csv'))
-                torch.save(self.policy.state_dict(), os.path.join(path_i, str(round(performance, 2))+'-model.pth'))
+                checkpoint_dir = getattr(self, "checkpoint_dir", None)
+                if checkpoint_dir is not None:
+                    save_checkpoint_artifacts(
+                        checkpoint_dir=checkpoint_dir,
+                        model=self.policy,
+                        env=env,
+                        performance=performance,
+                        step=self.num_timesteps,
+                    )
+                else:
+                    path_i = os.path.join('Archive results', self.run_name)
+                    if not os.path.exists(path_i):
+                        os.mkdir(path_i)
+                    env.sensor_dic.to_csv(os.path.join(path_i, str(round(performance, 2))+'-results.csv'))
+                    torch.save(self.policy.state_dict(), os.path.join(path_i, str(round(performance, 2))+'-model.pth'))
         #     training_data = [_obs, _actions, _rewards, _log_probs]
         #     # index = random.randint(0, _obs.shape[0]-self.batch_size-1)
 
@@ -317,9 +328,8 @@ class OnPolicyAlgorithm(BaseAlgorithm):
         # rollout_buffer.compute_returns(outlook_steps = 5, gamma = self.gamma)
         # self.data_wt = self.data_wt[0:rollout_buffer.buffer_size]
         # rollout_buffer.remove_redundancy(rollout_buffer.wt_label)
-        if self.args.log_wandb:
-            callback.update_locals(locals())
-            callback.on_rollout_end()
+        callback.update_locals(locals())
+        callback.on_rollout_end()
 
         return True, performance
 
@@ -371,7 +381,12 @@ class OnPolicyAlgorithm(BaseAlgorithm):
             tb_log_name,
             progress_bar,
         )
-        callback = mycallback(self)
+        callbacks = []
+        if callback is not None:
+            callbacks.append(callback)
+        if self.args.log_wandb:
+            callbacks.append(mycallback(self))
+        callback = CallbackList(callbacks) if len(callbacks) > 1 else callbacks[0]
 
         callback.on_training_start(locals(), globals())
 
@@ -394,8 +409,7 @@ class OnPolicyAlgorithm(BaseAlgorithm):
 
             # self.env.p_loss, self.env.prob = self.train(max_train_perEp)
 
-        if self.args.log_wandb:
-            callback.on_training_end()
+        callback.on_training_end()
 
         return self, performance
 

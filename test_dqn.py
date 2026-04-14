@@ -25,6 +25,8 @@ import wandb
 import tyro
 import time
 import torch as th
+from rl.util.run_artifacts import save_run_artifacts
+from rl.util.dynamic_target import baseline_for_timestamp, signal_for_timestamp
 from controllables.core.tools.gymnasium import (
     DictSpace,
     BoxSpace,
@@ -45,8 +47,7 @@ ep_world = System(
     building=idf_file,
     #world='tmp_timestep 10 min.idf',
     weather=epw_file,
-
-    report='tmp/ooep-report-9e1287d2-8e75-4cf5-bbc5-f76580b56a69',
+    report='tmp/ooep-report-dqn',
     repeat=False,
     # design_day=False,
 ).add('logging:progress')
@@ -156,15 +157,10 @@ class my_env(buildinggym_env):
         ##____important: must define the rewards as the reward at each time step
         cooling_energy =  obs['Energy_1'].item() + obs['Energy_2'].item() + obs['Energy_3'].item() + obs['Energy_4'].item() + obs['Energy_5'].item()
         if self.ext_obs_bool:
-            signal = state[-1]
+            signal = signal_for_timestamp(time)
         else:
             signal = 0.5               
-        # baseline = pd.read_csv('Data\Day_mean.csv')
-        hour = time.hour
-        min = time.minute
-        idx = int(hour*6+int(min/10))
-        # baseline_i = self.baseline['Day_mean'].iloc[idx]
-        baseline_i = 20000
+        baseline_i = baseline_for_timestamp(time)
         # reward_i = max(round(0.3 - abs(data ** 2 - baseline_i ** 2)/baseline_i ** 2,2),-0.4)*5
         # result_i = round(1 - abs(data - baseline_i)/baseline_i,2)
         # return reward_i, result_i, baseline_i
@@ -187,18 +183,9 @@ class my_env(buildinggym_env):
     
     def get_ext_var(self, t=None):
         ext_obs_var = {}
-        if t.hour >=11 and t.hour<=13:
-            for i in self.ext_obs_var:
-                ext_obs_var[i] = random.choice([1])
-        elif t.hour >=14 and t.hour<=16:
-            for i in self.ext_obs_var:
-                ext_obs_var[i] = random.choice([0.5])     
-        elif t.hour >=17 and t.hour<=19:
-            for i in self.ext_obs_var:
-                ext_obs_var[i] = random.choice([1])                    
-        else:
-            for i in self.ext_obs_var:
-                ext_obs_var[i] = random.choice([0])                        
+        signal = signal_for_timestamp(t) if t is not None else 0.0
+        for i in self.ext_obs_var:
+            ext_obs_var[i] = signal
         return ext_obs_var    
     
     def control_fun(self, actions):
@@ -299,6 +286,13 @@ if args.log_wandb:
         save_code=False,
     )
 _, performance = a.learn(args.total_epoch, None)
+save_run_artifacts(
+    run_name=run_name,
+    algorithm="dqn",
+    env=env,
+    model=a.policy,
+    performance=performance,
+)
 
 # observation_space = _gymnasium_.spaces.Dict({
 #             't_out': VariableBox(

@@ -153,9 +153,10 @@ class PPO(OnPolicyAlgorithm):
         # Sanity check, otherwise it will lead to noisy gradient and NaN
         # because of the advantage normalization
         self.run_name = run_name
+        effective_batch_size = self.args.batch_size
         if normalize_advantage:
             assert (
-                batch_size > 1
+                effective_batch_size > 1
             ), "`batch_size` must be greater than 1. See https://github.com/DLR-RM/stable-baselines3/issues/440"
 
         if self.env is not None:
@@ -166,17 +167,17 @@ class PPO(OnPolicyAlgorithm):
                 not normalize_advantage
             ), f"`n_steps * n_envs` must be greater than 1. Currently n_steps={self.n_steps} and n_envs={self.env.num_envs}"
             # Check that the rollout buffer size is a multiple of the mini-batch size
-            untruncated_batches = buffer_size // batch_size
-            if buffer_size % batch_size > 0:
+            untruncated_batches = buffer_size // effective_batch_size
+            if buffer_size % effective_batch_size > 0:
                 warnings.warn(
-                    f"You have specified a mini-batch size of {batch_size},"
+                    f"You have specified a mini-batch size of {effective_batch_size},"
                     f" but because the `RolloutBuffer` is of size `n_steps * n_envs = {buffer_size}`,"
                     f" after every {untruncated_batches} untruncated mini-batches,"
-                    f" there will be a truncated mini-batch of size {buffer_size % batch_size}\n"
+                    f" there will be a truncated mini-batch of size {buffer_size % effective_batch_size}\n"
                     f"We recommend using a `batch_size` that is a factor of `n_steps * n_envs`.\n"
                     f"Info: (n_steps={self.args.n_steps} and n_envs={self.env.num_envs})"
                 )
-        self.batch_size = batch_size
+        self.batch_size = effective_batch_size
         # self.n_epochs = n_epochs
         # self.n_steps=n_steps
         self.clip_range = clip_range

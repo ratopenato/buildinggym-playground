@@ -182,7 +182,13 @@ class policy_network(nn.Module):
         latent_pi = self.mlp_extractor.policy_net(pi_features)
         # Evaluate the values for the given observations
         distribution = self._get_action_dist_from_latent(latent_pi)
-        actions = distribution.sample()
+        if deterministic:
+            if isinstance(distribution, Categorical):
+                actions = distribution.probs.argmax(dim=-1)
+            else:
+                actions = distribution.mean
+        else:
+            actions = distribution.sample()
         log_prob = distribution.log_prob(actions)
         # actions = actions.reshape((-1, *self.action_space.n)) 
 
@@ -232,7 +238,8 @@ class policy_network(nn.Module):
         :param deterministic: Whether to use stochastic or deterministic actions
         :return: Taken action according to the policy
         """
-        return self.get_distribution(observation).get_actions(deterministic=deterministic)
+        actions, _, _ = self.forward(observation, deterministic=deterministic)
+        return actions
 
     def evaluate_actions(self, obs: PyTorchObs, actions: th.Tensor) -> Tuple[th.Tensor, th.Tensor, Optional[th.Tensor]]:
         """
@@ -272,7 +279,7 @@ class policy_network(nn.Module):
             pi_features, _ = self.features_extractor.extract_features(obs)
         else:
             pi_features, _ = obs
-        latent_pi = self.mlp_extractor(pi_features)
+        latent_pi = self.mlp_extractor.policy_net(pi_features)
         return self._get_action_dist_from_latent(latent_pi)
     
     def predict_values(self, obs: PyTorchObs) -> th.Tensor:

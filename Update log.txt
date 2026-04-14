@@ -1,3 +1,16 @@
+20260413
+1. Add frozen dynamic-target benchmark workflow:
+    - train_dqn_dynamic.py
+    - train_ppo_dynamic.py
+    - eval_dqn_dynamic.py
+    - eval_ppo_dynamic.py
+    - plot_dynamic_target_benchmark.py
+    - benchmark_config.py
+2. Add shared dynamic-target benchmark utilities and paper-style analysis outputs.
+3. Add checkpoint audit and best-checkpoint selection based on deterministic benchmark metrics.
+4. Add benchmark documentation and Makefile support for one-command reruns.
+5. Fix PPO benchmark batch-size validation/reporting to use the configured batch size.
+
 20251004
 Move all setting to test_*.py, include both w/wt external signals
 

@@ -43,6 +43,7 @@ from energyplus.ooep.addons.rl.gymnasium import ThinEnv
 import torch.nn as nn
 import wandb
 from rl.util.replaybuffer import ReplayBuffer
+from rl.util.dynamic_target import is_working_time
 from controllables.energyplus import (
     System,
     #WeatherModel,
@@ -170,7 +171,11 @@ class buildinggym_env():
         # self.simulator.events.on('end_zone_timestep_after_zone_reporting', self.handler)
         # self.baseline = pd.read_csv('Data\\Day_mean.csv')
         self.com = 24
-        self.best_performance = 0
+        self.initial_setpoint = self.com
+        self.best_performance = -float("inf")
+        self.t_index = -1
+        self.deterministic = False
+        self.ext_obs_values = {}
         # self.baseline['Time'] = pd.to_datetime(self.baseline['Time'], format='%m/%d/%Y %H:%M')
 
         # self.world = world = World(
@@ -315,9 +320,9 @@ class buildinggym_env():
                 state = [float(obs[i]) for i in self.inter_obs_var]
                 if self.ext_obs_bool:
                     if t.hour == 0 or t.hour>self.t_index:
-                        self.ext_obs_var = self.get_ext_var(t)
+                        self.ext_obs_values = self.get_ext_var(t)
                         self.t_index = t.hour
-                    for _, value in self.ext_obs_var.items():
+                    for _, value in self.ext_obs_values.items():
                         state.append(value)
                 # cooling_energy =  obs['Energy_1'].item() + obs['Energy_2'].item() + obs['Energy_3'].item() + obs['Energy_4'].item() + obs['Energy_5'].item()
                 state = self.normalize_input_i(state)
@@ -326,28 +331,30 @@ class buildinggym_env():
                 # else:
                 #     signal = 0.5
                 state = torch.Tensor(state).cuda() if torch.cuda.is_available() and self.args.device == 'cuda'  else torch.Tensor(state).cpu()
+                applied_thermostat = self.com
                 with torch.no_grad():
-                    actions = self.agent(state)
+                    actions = self.agent(state, deterministic=self.deterministic)
                     # actions = torch.argmax(q_values, dim=0).cpu().item()
-                self.control_fun(actions)               
-                if random.random() < self.epsilon:
-                # if random.random() < 1.1:
+                final_actions = actions
+                if self.train and random.random() < self.epsilon:
                     if type(self.algo).__name__ == 'DQN':
-                        actions = torch.FloatTensor(actions.shape).random_(0, 3).to(device=self.args.device, dtype=actions.dtype)
+                        final_actions = torch.randint(
+                            low=0,
+                            high=self.action_space.n,
+                            size=actions.shape,
+                            device=self.args.device,
+                            dtype=actions.dtype,
+                        )
                     else:
-                        actions = torch.FloatTensor(actions.shape).uniform_(-1, 1).to(device=self.args.device, dtype=actions.dtype)
-                    # actions = torch.rand(actions.shape, device=self.args.device, dtype = actions.dtype)
-                if type(self.algo).__name__ == 'DQN':
-                    self.com +=  (actions.cpu().item() - 1) * 0.5
-                else:
-                    self.com +=  actions.cpu().item() * 0.5
-                self.com = max(min(self.com, 27), 23)
-                # self.com = 27
+                        final_actions = torch.empty_like(actions).uniform_(-1, 1)
+                self.control_fun(final_actions)
+                commanded_thermostat = self.com
                 obs = pd.DataFrame(obs, index = [self.sensor_index])                
                 obs.insert(0, 'Time', t)
                 obs.insert(0, 'day_of_week', t.weekday())
                 obs.insert(1, 'Working time', self.label_working_time_i(t))            
-                obs.insert(obs.columns.get_loc("t_in") + 1, 'Thermostat', self.com)
+                obs.insert(obs.columns.get_loc("t_in") + 1, 'Thermostat', applied_thermostat)
+                obs.insert(obs.columns.get_loc("Thermostat") + 1, 'Next_Thermostat', commanded_thermostat)
                 reward_output = self.cal_r_i(obs, state, t)
                 reward_i = reward_output['rewards']
                 for _, (k, v) in enumerate(reward_output.items()):
@@ -358,7 +365,7 @@ class buildinggym_env():
                 # obs['baseline'] = baseline_i
                 # obs['Signal'] = signal
                 # obs['Target'] = 20000 * (1-0.3*signal)            
-                obs.insert(obs.columns.get_loc("rewards") + 1, 'actions', actions.cpu().item())
+                obs.insert(obs.columns.get_loc("rewards") + 1, 'actions', final_actions.cpu().item())
                 # obs.insert(obs.columns.get_loc("rewards") + 1, 'logprobs', logprob.cpu().item())
                 # obs.insert(obs.columns.get_loc("rewards") + 1, 'values', value.cpu().item())
 
@@ -368,7 +375,7 @@ class buildinggym_env():
                     self.sensor_dic = obs
                     # self.logprobs = [logprob]
                     # self.values = [value]
-                    self.actions = [actions]
+                    self.actions = [final_actions]
                     self.states = [state]
                     # self.values = [value]
                     self.rewards = [reward_i]
@@ -376,11 +383,11 @@ class buildinggym_env():
                     self.sensor_dic = pd.concat([self.sensor_dic, obs])           
                     # self.logprobs.append(logprob) 
                     # self.values.append(value) 
-                    self.actions.append(actions)
+                    self.actions.append(final_actions)
                     self.states.append(state)
                     # self.values.append(value)
                     self.rewards.append(reward_i)
-                actions = actions.cpu().item()
+                actions = final_actions.cpu().item()
                 # com = 25. + actions * 2
                 # act = thinenv.act({'Thermostat': self.com})
                 # self.env.action.value = {
@@ -433,10 +440,14 @@ class buildinggym_env():
         self.agent = self.algo.policy
         self.ready_to_train = True
         
-    def run(self, agent = None, epsilon: float = 0, train: bool = True):
+    def run(self, agent = None, epsilon: float = 0, train: bool = True, deterministic: bool = False):
         self.epsilon = epsilon
         self.train = train
+        self.deterministic = deterministic
         self.sensor_index = 0
+        self.t_index = -1
+        self.ext_obs_values = {}
+        self.com = self.initial_setpoint
         # if agent is not None:
         #     self.agent = agent
         # asyncio.run(energyplus_running(self.simulator, self.idf_file, self.epw_file))
@@ -464,25 +475,7 @@ class buildinggym_env():
     #     return (state- nor_mean)/std
 
     def label_working_time_i(self, t):
-        start = pd.to_datetime(self.args.work_time_start, format='%H:%M')
-        end = pd.to_datetime(self.args.work_time_end, format='%H:%M')
-        # remove data without enough outlook step
-        dt = int(60/self.args.n_time_step)
-        dt = pd.to_timedelta(dt, unit='min')
-        # end -= dt
-        day_of_week = t.weekday()
-        h = t.hour
-        m = t.minute
-        t = pd.to_datetime(str(h)+':'+str(m), format='%H:%M')
-        if t >= start and t < end and day_of_week<5:
-            wt = True
-        else:
-            wt = False
-        if t >= end - dt:
-            terminations = True
-        else:
-            terminations = False
-        return wt
+        return is_working_time(t)
         # self.sensor_dic['Terminations'] = terminations            
 
     # def cal_r(self):

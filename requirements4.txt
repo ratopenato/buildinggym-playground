@@ -1,2 +1,4 @@
 --extra-index-url https://test.pypi.org/simple
+# The matching alpha build is not currently published on TestPyPI.
+energyplus-core @ git+https://github.com/SGHVAIC/EnergyPlus-Core-Python@v0.1.0.alpha0
 git+https://github.com/XileiDai/bg-backup

@@ -7,6 +7,7 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional, Tuple, Type, TypeVar, Union
 from env.env_offline import buildinggym_env
 from rl.util.callback import mycallback
+from rl.util.run_artifacts import save_checkpoint_artifacts
 import numpy as np
 import torch as th
 from gymnasium import spaces
@@ -18,7 +19,7 @@ from rl.td3.td3_para import Args
 
 # from stable_baselines3.common.base_class import BaseAlgorithm
 from stable_baselines3.common.buffers import DictReplayBuffer, ReplayBuffer
-from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.callbacks import BaseCallback, CallbackList
 from stable_baselines3.common.noise import ActionNoise, VectorizedActionNoise
 from stable_baselines3.common.policies import BasePolicy
 from stable_baselines3.common.save_util import load_from_pkl, save_to_pkl
@@ -326,14 +327,19 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         reset_num_timesteps: bool = True,
         progress_bar: bool = False,
     ) -> SelfOffPolicyAlgorithm:
-        total_timesteps, _ = self._setup_learn(
+        total_timesteps, callback = self._setup_learn(
             total_timesteps,
             callback,
             reset_num_timesteps,
             tb_log_name,
             progress_bar,
         )
-        callback = mycallback(self)
+        callbacks = []
+        if callback is not None:
+            callbacks.append(callback)
+        if self.args.log_wandb:
+            callbacks.append(mycallback(self))
+        callback = CallbackList(callbacks) if len(callbacks) > 1 else callbacks[0]
         callback.on_training_start(locals(), globals())
 
         assert self.env is not None, "You must set the environment before calling learn()"
@@ -591,13 +597,23 @@ class OffPolicyAlgorithm(BaseAlgorithm):
 
         self.num_timesteps += env.num_envs
         performance = np.mean(env.sensor_dic['rewards'][np.where(env.sensor_dic['Working time'])[0]])
-        if performance > 8.8 and performance>self.env.best_performance:
+        if performance > self.env.best_performance:
             self.env.best_performance = performance
-            path_i = os.path.join('Archive results', self.run_name)
-            if not os.path.exists(path_i):
-                os.mkdir(path_i) 
-            env.sensor_dic.to_csv(os.path.join(path_i, str(round(performance, 2))+'-results.csv'))
-            torch.save(self.policy.state_dict(), os.path.join(path_i, str(round(performance, 2))+'-model.pth'))        
+            checkpoint_dir = getattr(self, "checkpoint_dir", None)
+            if checkpoint_dir is not None:
+                save_checkpoint_artifacts(
+                    checkpoint_dir=checkpoint_dir,
+                    model=self.policy,
+                    env=env,
+                    performance=performance,
+                    step=self.num_timesteps,
+                )
+            else:
+                path_i = os.path.join('Archive results', self.run_name)
+                if not os.path.exists(path_i):
+                    os.mkdir(path_i)
+                env.sensor_dic.to_csv(os.path.join(path_i, str(round(performance, 2))+'-results.csv'))
+                torch.save(self.policy.state_dict(), os.path.join(path_i, str(round(performance, 2))+'-model.pth'))
         #     num_collected_steps += 1
 
         #     # Give access to local variables
@@ -633,8 +649,8 @@ class OffPolicyAlgorithm(BaseAlgorithm):
         #             # Log training infos
         #             if log_interval is not None and self._episode_num % log_interval == 0:
         #                 self._dump_logs()
-        if self.args.log_wandb:
-            callback.on_rollout_end()
+        callback.update_locals(locals())
+        callback.on_rollout_end()
 
         # return RolloutReturn(num_collected_steps * env.num_envs, num_collected_episodes, continue_training)
         return self, performance

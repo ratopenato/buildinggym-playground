@@ -27,9 +27,79 @@
 - 😃 Applied to common control problem, e.g. demand respond, energy saving etc.
 
 ## Preparation
-Please install this package with python=3.11 and follow Installation guide.docx. 
+Please install this package with python=3.11 and follow Installation guide.docx.
+
+If `pip` cannot find `energyplus-core` on PyPI/TestPyPI, install the repo requirements files directly. They pin `energyplus-core` to the matching Git tag used by the upstream packages:
+
+```sh
+python -m pip install -r requirements4.txt
+python -m pip install -r requirements3.txt
+```
+
+The `energyplus-core` dependency is currently sourced from:
+
+```sh
+energyplus-core @ git+https://github.com/SGHVAIC/EnergyPlus-Core-Python@v0.1.0.alpha0
+```
+
+On Apple Silicon macOS, building `energyplus-core` from source may fail inside
+the vendored EnergyPlus/Kiva C++ code. In that case, install official
+EnergyPlus 23.2 separately, point `ENERGYPLUS_ROOT` at that install directory,
+and use the Mac-specific requirement files that skip the failing wheel build:
+
+```sh
+export ENERGYPLUS_ROOT="/Applications/EnergyPlus-23-2-0"
+python -m pip install --no-deps -r requirements4-macos-arm64.txt
+python -m pip install --no-deps -r requirements3-macos-arm64.txt
+```
+
+This repository includes a local compatibility shim so that
+`from energyplus.core import pyenergyplus` resolves against the official
+EnergyPlus installation.
 
 Please note the supported EnergyPlus model file is v23.2. For model in other version, please convert to 23.2. See [here](https://bigladdersoftware.com/epx/docs/9-4/tips-and-tricks-using-energyplus/converting-older-version-energyplus-files.html) for help
+
+## Dynamic-Target Benchmark
+This repository now includes a frozen benchmark workflow for the BuildingGym paper's dynamic-target cooling-load experiment. The benchmark keeps the environment definition fixed and separates training, deterministic evaluation, checkpoint audit, and paper-style plotting.
+
+The benchmark entry points are:
+
+```sh
+python train_dqn_dynamic.py --tag my-benchmark-run
+python train_ppo_dynamic.py --tag my-benchmark-run --profile stable_benchmark
+python eval_dqn_dynamic.py --tag my-benchmark-run --top-k 5
+python eval_ppo_dynamic.py --tag my-benchmark-run --top-k 5
+python plot_dynamic_target_benchmark.py --tag my-benchmark-run
+```
+
+Or run the end-to-end pipeline with:
+
+```sh
+make benchmark-dynamic TAG=my-benchmark-run PPO_PROFILE=stable_benchmark TOP_K=5
+```
+
+Optional epoch overrides are available through the Makefile:
+
+```sh
+make benchmark-dynamic TAG=my-benchmark-run DQN_TOTAL_EPOCH=200 PPO_TOTAL_EPOCH=80
+```
+
+All benchmark outputs are written under:
+
+```text
+benchmark_outputs/dynamic_target/<tag>/
+```
+
+That bundle includes:
+
+- `runs/`
+- `checkpoints/`
+- `evaluations/`
+- `figures/`
+- `metrics/`
+- `manifests/`
+
+The frozen benchmark contract, paper-style metric definitions, and PPO tuning boundary are documented in [docs/dynamic_target_benchmark.md](docs/dynamic_target_benchmark.md).
 
 ## License
 [MIT license](https://github.com/wandb/wandb/blob/main/LICENSE)
